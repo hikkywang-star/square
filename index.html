@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>小狸方塊大冒險 - 完整進階版</title>
+    <style>
+        body { margin: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100vh; background: #1a1a1a; color: white; font-family: 'Segoe UI', Arial, sans-serif; overflow: hidden; }
+        
+        /* 控制面板 */
+        .controls { background: rgba(255, 255, 255, 0.1); padding: 15px; border-radius: 12px; margin-bottom: 10px; display: flex; gap: 20px; backdrop-filter: blur(5px); border: 1px solid rgba(255,255,255,0.1); }
+        .control-group { display: flex; flex-direction: column; align-items: center; }
+        label { font-size: 12px; margin-bottom: 5px; color: #aaa; font-weight: bold; }
+        
+        canvas { background: #222; border: 4px solid #444; border-radius: 12px; box-shadow: 0 0 30px rgba(0,0,0,0.7); cursor: pointer; }
+        
+        .info { width: 400px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+        .event-msg { position: absolute; top: 60%; left: 50%; transform: translate(-50%, -50%); font-size: 40px; font-weight: 900; opacity: 0; transition: opacity 0.3s; pointer-events: none; z-index: 10; }
+        h1 { margin: 0; font-size: 22px; color: #00d4ff; }
+        #activeEvent { color: #ffeb3b; font-weight: bold; font-size: 14px; }
+    </style>
+</head>
+<body>
+
+    <div class="controls">
+        <div class="control-group">
+            <label>玩家速度</label>
+            <input type="range" id="playerSpeedRange" min="5" max="20" value="10">
+        </div>
+        <div class="control-group">
+            <label>敵人初始速度</label>
+            <input type="range" id="enemySpeedRange" min="2" max="12" value="4">
+        </div>
+        <div class="control-group">
+            <label>生成頻率</label>
+            <input type="range" id="freqRange" min="1" max="10" value="3">
+        </div>
+    </div>
+
+    <div class="info">
+        <h1>Score: <span id="score">0</span></h1>
+        <div id="activeEvent"></div>
+    </div>
+    
+    <div id="eventDisplay" class="event-msg"></div>
+    <canvas id="gameCanvas" tabindex="1"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const eventDisplay = document.getElementById('eventDisplay');
+    const activeEventText = document.getElementById('activeEvent');
+
+    const pSpeedInput = document.getElementById('playerSpeedRange');
+    const eSpeedInput = document.getElementById('enemySpeedRange');
+    const freqInput = document.getElementById('freqRange');
+
+    canvas.width = 400;
+    canvas.height = 550;
+    canvas.focus();
+
+    let score = 0;
+    let gameActive = true;
+    let tick = 0;
+
+    const player = {
+        x: canvas.width / 2 - 20,
+        y: canvas.height - 70,
+        w: 40,
+        h: 40,
+        baseSize: 40
+    };
+
+    let enemies = [];
+    let enemyConfig = { speedMult: 1 };
+    let currentEvent = null;
+    let eventTimeLeft = 0;
+
+    const eventPool = [
+        { name: "GIANT MODE", color: "#ff2e63", action: () => { player.w = 80; player.h = 80; }, reset: () => { player.w = player.baseSize; player.h = player.baseSize; } },
+        { name: "TINY MODE", color: "#08ffc8", action: () => { player.w = 15; player.h = 15; }, reset: () => { player.w = player.baseSize; player.h = player.baseSize; } },
+        { name: "SLOW MOTION", color: "#252a34", action: () => { enemyConfig.speedMult = 0.3; }, reset: () => { enemyConfig.speedMult = 1; } },
+        { name: "HYPER DRIVE", color: "#ffeead", action: () => { enemyConfig.speedMult = 2.5; }, reset: () => { enemyConfig.speedMult = 1; } }
+    ];
+
+    let keys = {};
+    window.addEventListener('keydown', e => { if(e.code.includes('Arrow')) { e.preventDefault(); keys[e.code] = true; }});
+    window.addEventListener('keyup', e => { if(e.code.includes('Arrow')) keys[e.code] = false; });
+
+    function drawBox(x, y, w, h, radius, color, glow) {
+        ctx.save();
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = glow;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, radius);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    function startRandomEvent() {
+        if (currentEvent) currentEvent.reset();
+        currentEvent = eventPool[Math.floor(Math.random() * eventPool.length)];
+        currentEvent.action();
+        eventTimeLeft = 300; // 5秒
+
+        eventDisplay.innerText = currentEvent.name;
+        eventDisplay.style.color = currentEvent.color;
+        eventDisplay.style.opacity = "1";
+        setTimeout(() => eventDisplay.style.opacity = "0", 1500);
+    }
+
+    function update() {
+        if (!gameActive) return;
+        tick++;
+
+        // 移動邏輯
+        const moveSpeed = parseInt(pSpeedInput.value);
+        if (keys['ArrowLeft'] && player.x > 0) player.x -= moveSpeed;
+        if (keys['ArrowRight'] && player.x < canvas.width - player.w) player.x += moveSpeed;
+
+        // 事件邏輯 (每10秒觸發一次)
+        if (tick % 600 === 0) startRandomEvent();
+        if (eventTimeLeft > 0) {
+            eventTimeLeft--;
+            activeEventText.innerText = `★ ${currentEvent.name} (${Math.ceil(eventTimeLeft/60)}s)`;
+            if (eventTimeLeft === 0) {
+                currentEvent.reset();
+                currentEvent = null;
+                activeEventText.innerText = "";
+            }
+        }
+
+        // 敵人邏輯
+        const spawnFreq = parseFloat(freqInput.value) / 100;
+        const baseEBtnSpeed = parseFloat(eSpeedInput.value);
+
+        if (Math.random() < spawnFreq) {
+            enemies.push({ x: Math.random() * (canvas.width - 35), y: -40 });
+        }
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            enemies[i].y += (baseEBtnSpeed * enemyConfig.speedMult) + (score * 0.03);
+
+            // AABB 碰撞偵測
+            if (player.x < enemies[i].x + 35 && player.x + player.w > enemies[i].x &&
+                player.y < enemies[i].y + 35 && player.y + player.h > enemies[i].y) {
+                gameActive = false;
+                alert("GAME OVER! 分數: " + score);
+                location.reload();
+            }
+
+            if (enemies[i].y > canvas.height) {
+                enemies.splice(i, 1);
+                score++;
+                scoreElement.innerText = score;
+            }
+        }
+    }
+
+    function draw() {
+        ctx.fillStyle = '#222';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // 畫玩家
+        drawBox(player.x, player.y, player.w, player.h, 8, '#00d4ff', '#00d4ff');
+
+        // 畫敵人
+        enemies.forEach(en => {
+            drawBox(en.x, en.y, 35, 35, 5, '#ff4b2b', '#ff4b2b');
+        });
+
+        update();
+        if (gameActive) requestAnimationFrame(draw);
+    }
+
+    draw();
+</script>
+</body>
+</html>
